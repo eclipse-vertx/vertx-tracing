@@ -19,6 +19,7 @@ module io.vertx.tracing.opentelemetry {
   requires io.opentelemetry.sdk;
   requires io.opentelemetry.sdk.trace;
   requires io.vertx.core;
+  requires io.vertx.core.logging;
 
   exports io.vertx.tracing.opentelemetry;
 

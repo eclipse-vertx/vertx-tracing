@@ -22,6 +22,8 @@ import io.opentelemetry.context.propagation.TextMapGetter;
 import io.opentelemetry.context.propagation.TextMapSetter;
 import io.vertx.core.Context;
 import io.vertx.core.internal.ContextInternal;
+import io.vertx.core.internal.logging.Logger;
+import io.vertx.core.internal.logging.LoggerFactory;
 import io.vertx.core.spi.tracing.SpanKind;
 import io.vertx.core.spi.tracing.TagExtractor;
 import io.vertx.core.spi.tracing.VertxTracer;
@@ -35,15 +37,23 @@ import static io.vertx.tracing.opentelemetry.OpenTelemetryTracingFactory.ACTIVE_
 
 class OpenTelemetryTracer implements VertxTracer<Operation, Operation> {
 
+  private static final Logger log = LoggerFactory.getLogger(OpenTelemetryTracer.class);
+
   private static final TextMapGetter<Iterable<Entry<String, String>>> getter = new HeadersPropagatorGetter();
   private static final TextMapSetter<BiConsumer<String, String>> setter = new HeadersPropagatorSetter();
 
   private final Tracer tracer;
   private final ContextPropagators propagators;
+  private final SpanCustomizer spanCustomizer;
 
   OpenTelemetryTracer(final OpenTelemetry openTelemetry) {
+    this(openTelemetry, null);
+  }
+
+  OpenTelemetryTracer(final OpenTelemetry openTelemetry, final SpanCustomizer spanCustomizer) {
     this.tracer = openTelemetry.getTracer("io.vertx");
     this.propagators = openTelemetry.getPropagators();
+    this.spanCustomizer = spanCustomizer;
   }
 
   @Override
@@ -76,11 +86,11 @@ class OpenTelemetryTracer implements VertxTracer<Operation, Operation> {
     io.opentelemetry.api.trace.SpanKind spanKind = SpanKind.RPC.equals(kind) ? io.opentelemetry.api.trace.SpanKind.SERVER : io.opentelemetry.api.trace.SpanKind.CONSUMER;
 
     SpanBuilder spanBuilder = tracer
-      .spanBuilder(operation)
+      .spanBuilder(spanName(spanKind, operation, request))
       .setParent(otelCtx)
       .setSpanKind(spanKind);
 
-    Span span = reportTagsAndStart(spanBuilder, request, tagExtractor, false);
+    Span span = reportTagsAndStart(spanBuilder, spanKind, request, tagExtractor, false);
     Scope scope = VertxContextStorage.INSTANCE.attach(ctx, span.storeInContext(otelCtx));
 
     return new Operation(span, scope);
@@ -139,11 +149,11 @@ class OpenTelemetryTracer implements VertxTracer<Operation, Operation> {
 
     io.opentelemetry.api.trace.SpanKind spanKind = SpanKind.RPC.equals(kind) ? io.opentelemetry.api.trace.SpanKind.CLIENT : io.opentelemetry.api.trace.SpanKind.PRODUCER;
 
-    SpanBuilder spanBuilder = tracer.spanBuilder(operation)
+    SpanBuilder spanBuilder = tracer.spanBuilder(spanName(spanKind, operation, request))
       .setParent(otelCtx)
       .setSpanKind(spanKind);
 
-    Span span = reportTagsAndStart(spanBuilder, request, tagExtractor, true);
+    Span span = reportTagsAndStart(spanBuilder, spanKind, request, tagExtractor, true);
 
     otelCtx = otelCtx.with(span);
     propagators.getTextMapPropagator().inject(otelCtx, headers, setter);
@@ -163,10 +173,31 @@ class OpenTelemetryTracer implements VertxTracer<Operation, Operation> {
     }
   }
 
+  private String spanName(io.opentelemetry.api.trace.SpanKind spanKind, String operation, Object request) {
+    if (spanCustomizer != null) {
+      try {
+        String name = spanCustomizer.spanName(spanKind, operation, request);
+        if (name != null) {
+          return name;
+        }
+      } catch (Exception e) {
+        log.warn("The span customizer failed to compute the span name, using the operation", e);
+      }
+    }
+    return operation;
+  }
+
   // tags need to be set before start, otherwise any sampler registered won't have access to it
-  private <T> Span reportTagsAndStart(SpanBuilder span, T obj, TagExtractor<T> tagExtractor, boolean client) {
+  private <T> Span reportTagsAndStart(SpanBuilder span, io.opentelemetry.api.trace.SpanKind spanKind, T obj, TagExtractor<T> tagExtractor, boolean client) {
     Attributes attributes = processTags(obj, tagExtractor, client);
     span.setAllAttributes(attributes);
+    if (spanCustomizer != null) {
+      try {
+        spanCustomizer.customize(span, spanKind, obj);
+      } catch (Exception e) {
+        log.warn("The span customizer failed to customize the span", e);
+      }
+    }
     return span.startSpan();
   }
 

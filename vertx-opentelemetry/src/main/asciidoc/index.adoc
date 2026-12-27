@@ -80,3 +80,46 @@ The default sending policy is `PROPAGATE`, you can configure the policy with {@l
 ----
 {@link examples.OpenTelemetryExamples#ex6}
 ----
+
+== Customizing spans
+
+A {@link io.vertx.tracing.opentelemetry.SpanCustomizer} can change a span before the tracer starts it.
+Set it on the {@link io.vertx.tracing.opentelemetry.OpenTelemetryTracingFactory}.
+
+The tracer calls the customizer before it starts the span.
+Thus the OpenTelemetry `Sampler` sees the name and the attributes that the customizer sets, and can use them for head sampling decisions.
+
+The type of the request object depends on the Vert.x component that reports the span.
+Check the type before you use the object.
+
+The tracer calls the customizer on the thread that creates the span, often an event-loop thread: it must not block.
+If the customizer throws an exception, the tracer logs it and creates the span anyway.
+
+=== Span attributes
+
+The `customize` method can add attributes to the span.
+It can also overwrite the attributes that Vert.x reports.
+It must not start the span.
+
+[source,$lang]
+----
+{@link examples.OpenTelemetryExamples#ex8}
+----
+
+=== Span names
+
+By default, the name of a span is the operation that Vert.x reports, for example the HTTP method for HTTP spans.
+
+The `spanName` method can return another name.
+
+[source,$lang]
+----
+{@link examples.OpenTelemetryExamples#ex9}
+----
+
+A span name must have a low cardinality.
+Do not use the URI of an HTTP request: it contains path parameters and the query string, and it can contain sensitive data.
+
+The route of an HTTP request is not known when the tracer creates the server span.
+To add the route to the span name, call `Span.current().updateName(...)` from the request handler.
+The sampler does not see a name that is set this way.
